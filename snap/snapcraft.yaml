@@ -299,7 +299,15 @@ parts:
 
       cd -
 
-      pnpm patch-commit "${_sharp_dir}"
+      # Run patch-commit with CI unset so pnpm's internal install is NOT frozen.
+      # Up to v2.5.6 immich shipped its own sharp patch, so this only re-committed
+      # an existing patchedDependencies entry. v2.7.5 dropped that upstream patch,
+      # so our `pnpm patch sharp` introduces a net-new entry; under CI=1 pnpm runs
+      # the commit's install frozen and aborts with ERR_PNPM_LOCKFILE_CONFIG_MISMATCH.
+      # Unsetting CI lets pnpm write the patch into the lockfile. The patch is still
+      # required: override-build locates sharp by its `_patch_hash` dir to relink the
+      # native @img/* binaries, so dropping it would break sharp (and thus photos).
+      env -u CI pnpm patch-commit "${_sharp_dir}"
 
       cd "${CRAFT_PART_SRC}/web"
 
