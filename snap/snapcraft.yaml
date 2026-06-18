@@ -45,7 +45,6 @@ package-repositories:
 
 platforms:
   amd64:
-  arm64:
 
 lint:
   ignore:
@@ -109,6 +108,7 @@ apps:
     plugs:
       - network
       - network-bind
+
   server:
     after:
       - postgresql
@@ -128,6 +128,7 @@ apps:
       - mount-observe
       - opengl
       - removable-media
+
     environment:
       DB_PORT: "5433"
       DB_HOSTNAME: 127.0.0.1
@@ -163,9 +164,10 @@ apps:
 
     restart-condition: always
 
-    plugs:
+    plugs: &_pgplugs
       - network
       - network-bind
+
     environment: &_pgenv
       PGDATA: ${SNAP_COMMON}/postgresql/database
       PGPASSFILE: ${SNAP_COMMON}/postgresql/.pgpass
@@ -181,9 +183,7 @@ apps:
     daemon: oneshot
     install-mode: enable
 
-    plugs:
-      - network
-      - network-bind
+    plugs: *_pgplugs
 
     environment: *_pgenv
 
@@ -202,6 +202,7 @@ apps:
       - network
       - network-bind
       - opengl
+
     environment:
       LD_PRELOAD: "${SNAP}/usr/lib/${CRAFT_ARCH_TRIPLET_BUILD_FOR}/libmimalloc.so.2"
 
@@ -213,6 +214,22 @@ apps:
       IMMICH_BUILD_DATA: "$SNAP/usr/lib/immich/build"
 
       TRANSFORMERS_CACHE: ${SNAP_COMMON}/cache
+
+  # Control Tower integration sidecar. Runs alongside Immich's own services
+  # (it does not manage them): validates/persists the config CT pushes via
+  # `snap set` and streams status callbacks to ct-callback-url. Driven by
+  # ct-engine/plugin.yaml (sidecar mode).
+  ct-engine:
+    command: bin/ct-engine-run run
+
+    daemon: simple
+    install-mode: enable
+
+    restart-condition: always
+
+    plugs:
+      - network
+      - network-bind
 
 parts:
   immich:
@@ -541,6 +558,10 @@ parts:
     organize:
       "*": usr/bin/
 
+    stage:
+      - -usr/bin/graphics-core22-wrapper
+      - -usr/bin/gpu-2404-wrapper
+
     override-prime: |
       craftctl default
 
@@ -551,6 +572,27 @@ parts:
       # (GLIBCXX_3.4.32). Drop it so the runtime falls back to core24's,
       # which is in sync with the build environment.
       rm -f "${CRAFT_PRIME}/usr/lib/"*"-linux-gnu/libstdc++.so."*
+
+      # ---- ffmpeg runtime: restore update-alternatives lib symlinks ----
+      # Ubuntu's ffmpeg links libavdevice against PulseAudio + BLAS + LAPACK
+      # (audio-capture support Immich never uses). Those .so files are bundled
+      # but live in update-alternatives subdirs (pulseaudio/, blas/, lapack/),
+      # and the top-level symlinks that normally put them on the loader's
+      # default search path aren't staged. Under strict confinement the loader
+      # can't reach the subdirs, so ffmpeg/ffprobe abort at startup with
+      # "libpulsecommon-16.1.so / libblas.so.3 cannot be loaded". That breaks
+      # ALL video metadata + thumbnailing (videos show 0:00 / "Error loading
+      # image"; photos are fine, they use libvips). Recreate the symlinks so
+      # the loader resolves these by SONAME from the default libdir.
+      _libdir="${CRAFT_PRIME}/usr/lib/${CRAFT_ARCH_TRIPLET_BUILD_FOR}"
+      for _sub in pulseaudio blas lapack; do
+        [ -d "${_libdir}/${_sub}" ] || continue
+        for _so in "${_libdir}/${_sub}/"*.so*; do
+          [ -e "${_so}" ] || continue
+          _name="$(basename "${_so}")"
+          [ -e "${_libdir}/${_name}" ] || ln -s "${_sub}/${_name}" "${_libdir}/${_name}"
+        done
+      done
 
       # ---- Size reduction: strip build/dev artifacts not used at runtime ----
       # Runs in the assembled prime tree (this part is `after` the parts that
@@ -572,3 +614,24 @@ parts:
           \( -name tests -o -name test \) -prune -exec rm -rf {} +
       fi
 
+  # Control Tower engine: the ct-engine binary plus its plugin.yaml manifest.
+  # python3 is already provided by the `immich` part's stage-packages, so this
+  # only needs to place the engine at bin/ct-engine and the manifest at the
+  # snap root (where ct-engine looks for $SNAP/plugin.yaml).
+  ct-engine:
+    plugin: dump
+    source: ct-engine/
+    organize:
+      ct_engine.py: bin/ct-engine
+      ct-engine-run: bin/ct-engine-run
+      plugin.yaml: plugin.yaml
+    stage:
+      - bin/ct-engine
+      - bin/ct-engine-run
+      - plugin.yaml
+
+  # CA certificates so the engine's HTTPS callbacks to ct-callback-url verify.
+  ct-runtime:
+    plugin: nil
+    stage-packages:
+      - ca-certificates
