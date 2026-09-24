@@ -3,7 +3,7 @@
 mkdir -p "${SNAP_COMMON}/redis"
 
 exec redis-server \
-  --port 6379 \
+  --port 21964 \
   --bind 127.0.0.1 \
   --save "" \
   --loglevel warning \
