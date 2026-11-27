@@ -18,7 +18,7 @@
 
 name: all-dev-immich
 base: core24
-version: '1.0.2'
+version: '1.0.3'
 summary: High performance self-hosted photo and video management solution
 description: |
   Immich is a self-hosted photo and video library: automatic backup from
