@@ -17,7 +17,7 @@ log() {
 
 _wait_for_postgres() {
     _tries=0
-    while ! pg_isready -h 127.0.0.1 -p "${_port:-5433}" -q; do
+    while ! pg_isready -h 127.0.0.1 -p "${_port:-12218}" -q; do
         _tries=$((_tries + 1))
         [ "${_tries}" -lt 30 ] || { log "ERROR" "PostgreSQL not ready after 60s"; return 1; }
         sleep 2
@@ -28,12 +28,12 @@ createdb() {
     _wait_for_postgres
 
     [ "$(snapctl get postgresql.db)" = "created" ] ||
-        _setpriv psql -lqt -U postgres -h 127.0.0.1 -p 5433 | cut -d\| -f1 | grep -qw immich || {
+        _setpriv psql -lqt -U postgres -h 127.0.0.1 -p 12218 | cut -d\| -f1 | grep -qw immich || {
             log "INFO" "Creating postgresql database"
             _setpriv createdb              \
             --no-password                  \
             --host=127.0.0.1               \
-            --port="${_port:-5433}"        \
+            --port="${_port:-12218}"        \
             --username="${user:-postgres}" \
             "${_dbname:-immich}"
 
@@ -50,7 +50,7 @@ EOF
         _setpriv psql     \
             --no-password \
             -h 127.0.0.1  \
-            -p 5433       \
+            -p 12218       \
             -U postgres   \
             -d immich     \
             -f /tmp/enable-vectors.sql
@@ -62,7 +62,15 @@ EOF
 }
 
 start() {
-    if [ ! -s "${PGDATA}/PG_VERSION" ]; then
+    # Check as _daemon_: PGDATA is 0700 _daemon_, and confined root has no
+    # dac_override, so a root-side `[ -s PG_VERSION ]` is false on an existing
+    # cluster and used to send every restart down the wipe path below.
+    if ! _setpriv test -s "${PGDATA}/PG_VERSION"; then
+        # Never wipe something that looks like a real cluster.
+        if _setpriv test -d "${PGDATA}/base" || _setpriv test -d "${PGDATA}/global"; then
+            log "ERROR" "${PGDATA} has cluster data but no readable PG_VERSION; refusing to re-initialise"
+            exit 1
+        fi
         log "INFO" "Initializing postgresql database cluster"
         # PG_VERSION is missing, so any other contents are leftovers from a
         # previous failed initdb. Wipe them or initdb will refuse to run.
@@ -81,7 +89,7 @@ start() {
     chown _daemon_:_daemon_ "${SNAP_COMMON}/postgresql"
     _setpriv postgres                              \
         -h 127.0.0.1                               \
-        -p "${_port:-5433}"                        \
+        -p "${_port:-12218}"                        \
         -k "${SNAP_COMMON}/postgresql"             \
         -c shared_preload_libraries=vchord         \
         -D "${PGDATA}"
