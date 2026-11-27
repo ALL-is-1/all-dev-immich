@@ -1,0 +1,25 @@
+#!/bin/bash
+# Service wrapper for all-dev-immich's `ml` app: Immich machine learning (CPU).
+# Smart search, face detection/recognition and OCR. Loopback only, 5-digit port;
+# the server reaches it at IMMICH_MACHINE_LEARNING_URL. Models download on first use
+# into $SNAP_COMMON/cache (needs internet once).
+set -euo pipefail
+
+export IMMICH_HOST=127.0.0.1
+export IMMICH_PORT=26899
+export MACHINE_LEARNING_CACHE_FOLDER="$SNAP_COMMON/cache"
+export HF_HOME="$SNAP_COMMON/cache/hf-cache"
+export TRANSFORMERS_CACHE="$SNAP_COMMON/cache"
+export HOME="$SNAP_COMMON/home"
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+export MACHINE_LEARNING_MODEL_ARENA=false
+mkdir -p "$MACHINE_LEARNING_CACHE_FOLDER" "$HF_HOME" "$HOME"
+
+# immich_ml re-execs `python -m gunicorn`: put the snap's venv first on PATH.
+export PATH="$SNAP/bin:$SNAP/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$SNAP/usr/lib/x86_64-linux-gnu:$SNAP/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+MIMALLOC="$SNAP/usr/lib/x86_64-linux-gnu/libmimalloc.so.2"
+[ -f "$MIMALLOC" ] && export LD_PRELOAD="$MIMALLOC"
+
+cd "$SNAP_COMMON"
+exec "$SNAP/bin/python3" -m immich_ml
