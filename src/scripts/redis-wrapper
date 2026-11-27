@@ -1,0 +1,16 @@
+#!/bin/bash
+# Service wrapper for all-dev-immich's `redis` app: Immich's job queue (BullMQ).
+# Loopback only, 5-digit port, no persistence (jobs are re-queued by the server).
+set -euo pipefail
+
+export LD_LIBRARY_PATH="$SNAP/usr/lib/x86_64-linux-gnu:$SNAP/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+mkdir -p "$SNAP_COMMON/redis"
+
+exec "$SNAP/usr/bin/redis-server" \
+  --port 21964 \
+  --bind 127.0.0.1 \
+  --dir "$SNAP_COMMON/redis" \
+  --save "" \
+  --appendonly no \
+  --daemonize no \
+  --loglevel warning
