@@ -4,7 +4,7 @@
 
 - **Snap name**: `all-dev-immich`
 - **Version**: `2.5.6`
-- **Description**: Self-hosted photo and video management platform. FFmpeg, Redis, and PostgreSQL are bundled; the web server listens on port `3001`. Control Tower integration is provided by a `ct-engine` reporting sidecar (it does not manage Immich's own services).
+- **Description**: Self-hosted photo and video management platform. FFmpeg, Redis, and PostgreSQL are bundled; the web server listens on port `16753`. Control Tower integration is provided by a `ct-engine` reporting sidecar (it does not manage Immich's own services).
 
 ---
 
@@ -54,8 +54,8 @@ None. The snap is fully self-contained (bundled PostgreSQL + Redis, ML enabled).
 
 | Message Type | Description | Example |
 |--------------|-------------|---------|
-| `message_initial` | Initial status on installation | "Immich: http://192.168.1.10:3001" |
-| `message` | Periodic status updates | "Immich: http://192.168.1.10:3001" |
+| `message_initial` | Initial status on installation | "Immich: http://192.168.1.10:16753" |
+| `message` | Periodic status updates | "Immich: http://192.168.1.10:16753" |
 | `deployment_stop` | Shutdown notification | "all-dev-immich stopped." |
 
 **Output Mode**: `logs`
