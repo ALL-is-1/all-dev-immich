@@ -1,0 +1,226 @@
+# snapcraft.yaml — all-dev-immich  (stack: npm, repacked from scratch 2026-11-27)
+#
+#   snap/hooks/install      first install: dirs + config defaults
+#   snap/hooks/configure    every `snap set`: validate, restart the daemon only if something changed
+#   src/scripts/            service wrappers -> $SNAP/bin; build-*.sh are build-time only (R4)
+#
+# Services (all share the host network namespace, so every internal port is 5-digit):
+#   daemon      Immich server (NestJS) + web UI          0.0.0.0:16753   (snap get port/bind)
+#   postgresql  PostgreSQL 16 + VectorChord + pgvector   127.0.0.1:12218
+#   redis       Redis (BullMQ job queue)                  127.0.0.1:21964
+#   ml          Immich machine learning (CPU, gunicorn)   127.0.0.1:26899
+#
+# Data (unchanged from the hand-built rev 11, so a refresh keeps the library):
+#   $SNAP_COMMON/postgresql/database   PGDATA, owned by _daemon_ (postgres refuses root)
+#   $SNAP_COMMON/media                 IMMICH_MEDIA_LOCATION (uploads, thumbs, encoded video)
+#
+# Control Tower files (POST.json, app.json) live in snap-reference/all-dev-immich/.
+
+name: all-dev-immich
+base: core24
+version: '1.0.2'
+summary: High performance self-hosted photo and video management solution
+description: |
+  Immich is a self-hosted photo and video library: automatic backup from
+  phones, a fast timeline, albums and sharing, face recognition, smart search
+  ("beach at sunset"), maps and memories.
+
+  Everything runs on this device. The snap bundles the Immich server and web
+  app, PostgreSQL with VectorChord, Redis, the machine-learning service and
+  FFmpeg, so there is nothing else to install. Open the web UI on port 16753
+  and create the first (admin) account.
+
+grade: stable
+confinement: strict
+
+icon: snap/gui/icon.png
+
+platforms:
+  amd64:
+
+package-repositories:
+  - type: apt
+    key-id: B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+    url: https://apt.postgresql.org/pub/repos/apt
+    suites: [noble-pgdg]
+    components: [main]
+
+system-usernames:
+  _daemon_: shared
+
+lint:
+  ignore:
+    - library
+
+layout:
+  # The server's database-backup job runs /usr/lib/postgresql/<major>/bin/pg_dump
+  # (hard-coded path); VectorChord's extension files live under /usr/share/postgresql.
+  /usr/lib/postgresql:
+    bind: $SNAP/usr/lib/postgresql
+  /usr/share/postgresql:
+    bind: $SNAP/usr/share/postgresql
+  # exiftool-vendored spawns perl with a sanitized env (no PERL5LIB), so perl falls
+  # back to its compiled-in @INC. Map the bundled modules onto those default paths,
+  # or exiftool dies with "Can't locate strict.pm" and /api/server/about hangs.
+  /usr/share/perl5:
+    bind: $SNAP/usr/share/perl5
+  /usr/lib/x86_64-linux-gnu/perl-base:
+    bind: $SNAP/usr/lib/x86_64-linux-gnu/perl-base
+  /usr/lib/x86_64-linux-gnu/perl5/5.38:
+    bind: $SNAP/usr/lib/x86_64-linux-gnu/perl5/5.38
+  /usr/lib/x86_64-linux-gnu/perl/5.38:
+    bind: $SNAP/usr/lib/x86_64-linux-gnu/perl/5.38.2
+  /usr/share/perl/5.38:
+    bind: $SNAP/usr/share/perl/5.38.2
+
+apps:
+  daemon:
+    command: bin/immich-wrapper
+    daemon: simple                 # the wrapper execs node in the FOREGROUND
+    restart-condition: always
+    restart-delay: 5s
+    after: [postgresql, redis, ml]
+    plugs:
+      - network
+      - network-bind
+      - mount-observe
+      - opengl
+      - removable-media
+    environment:
+      PERL5LIB: $SNAP/usr/lib/x86_64-linux-gnu/perl-base:$SNAP/usr/lib/x86_64-linux-gnu/perl/5.38.2:$SNAP/usr/lib/x86_64-linux-gnu/perl5/5.38:$SNAP/usr/share/perl/5.38.2:$SNAP/usr/share/perl5
+
+  postgresql:
+    command: bin/postgresql-wrapper
+    daemon: simple
+    stop-mode: sigint              # "fast" shutdown; SIGTERM waits for every client
+    restart-condition: always
+    restart-delay: 5s
+    plugs:
+      - network
+      - network-bind
+
+  redis:
+    command: bin/redis-wrapper
+    daemon: simple
+    restart-condition: always
+    plugs:
+      - network
+      - network-bind
+
+  ml:
+    command: bin/ml-wrapper
+    daemon: simple
+    restart-condition: always
+    restart-delay: 5s
+    plugs:
+      - network
+      - network-bind
+      - opengl
+
+parts:
+  # Immich server + web UI + core plugin (WASM), built from the upstream tag.
+  immich:
+    plugin: nil
+    source: https://github.com/immich-app/immich.git
+    source-tag: 'v3.4.2'
+    source-depth: 1
+    build-packages:
+      - curl
+      - xz-utils
+      - ca-certificates
+      - python3
+      - build-essential
+      - git
+    build-environment:
+      - NODE_VERSION: "24.22.1"
+      - PNPM_VERSION: "12.15.0"
+      - EXTISM_JS_VERSION: "v1.7.0"
+      - BINARYEN_VERSION: "version_124"
+    override-build: $CRAFT_PROJECT_DIR/src/scripts/build-immich.sh
+    stage-packages:
+      - perl                       # exiftool-vendored.pl
+    stage:
+      - -usr/share/doc
+      - -usr/share/man
+
+  # Machine learning: uv installs the locked CPU environment into the snap root.
+  ml:
+    plugin: uv
+    source: https://github.com/immich-app/immich.git
+    source-tag: 'v3.4.2'
+    source-depth: 1
+    source-subdir: machine-learning
+    uv-extras:
+      - cpu
+    build-snaps:
+      - astral-uv
+    build-packages:
+      - git
+      - build-essential
+    build-environment:
+      - UV_PYTHON: python3
+      - UV_PYTHON_DOWNLOADS: never
+    stage-packages:
+      - python3
+      - libgl1
+      - libglib2.0-0t64
+      - libgomp1
+      - libmimalloc2.0
+    override-stage: $CRAFT_PROJECT_DIR/src/scripts/build-immich-ml-stage.sh
+
+  # Bundled backing services. PostgreSQL 16 matches the data dir of the earlier
+  # all-dev-immich releases; VectorChord comes from its release .deb (not in pgdg).
+  postgresql:
+    plugin: nil
+    stage-packages:
+      - postgresql-16
+      - postgresql-client-16
+      - postgresql-16-pgvector
+      - redis-server
+    stage:
+      - -usr/share/doc
+      - -usr/share/man
+
+  # Runtime data the server expects under IMMICH_BUILD_DATA, plus VectorChord and
+  # jellyfin-ffmpeg (Immich's ffmpeg: it has the tonemapx filter for HDR video).
+  data:
+    plugin: nil
+    source: https://github.com/immich-app/base-images.git
+    source-depth: 1
+    build-packages:
+      - curl
+      - jq
+      - unzip
+      - xz-utils
+      - ca-certificates
+    build-environment:
+      - VCHORD_VERSION: "0.4.3"
+      - JELLYFIN_FFMPEG_VERSION: "7.1.3-6"
+    override-build: $CRAFT_PROJECT_DIR/src/scripts/build-immich-data.sh
+
+  # --- src/ -> $SNAP. Each copies one src/ folder; .gitkeep never ships.
+  cli:
+    plugin: dump
+    source: src/bin
+    organize:
+      '*': bin/
+    stage:
+      - -bin/.gitkeep
+
+  wrappers:
+    # service wrappers -> $SNAP/bin. build-*.sh scripts are build-time only and never ship.
+    plugin: dump
+    source: src/scripts
+    organize:
+      '*': bin/
+    stage:
+      - -bin/.gitkeep
+      - -bin/build-*
+
+  configs:
+    plugin: dump
+    source: src/configs
+    organize:
+      '*': etc/all-dev-immich/
+    stage:
+      - -etc/all-dev-immich/.gitkeep
