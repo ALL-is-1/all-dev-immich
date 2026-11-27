@@ -1,4 +1,5 @@
 name: all-dev-immich
+version: '1.0.1'
 
 adopt-info: immich
 
@@ -30,7 +31,7 @@ description: |
   The snap is intended to work seamlessly with:
     - caddy
 
-  Immich will expose itself on port 3001 by default and can be accessed
+  Immich will expose itself on port 16753 by default and can be accessed
   locally or through reverse proxies.
 
 assumes:
@@ -130,13 +131,13 @@ apps:
       - removable-media
 
     environment:
-      DB_PORT: "5433"
+      DB_PORT: "12218"
       DB_HOSTNAME: 127.0.0.1
       DB_USERNAME: postgres
       DB_PASSWORD: postgres
       DB_DATABASE_NAME: immich
 
-      REDIS_PORT: "6379"
+      REDIS_PORT: "21964"
       REDIS_HOSTNAME: 127.0.0.1
 
       NODE_ENV: production
