@@ -42,7 +42,7 @@ Known gaps:
 <!-- forge:decisions:end -->
 
 <!-- forge:lessons:start -->
-## Build history (forge lessons) — currently: built
+## Build history (forge lessons) — currently: tested
 
 - ? **fixed**: `(no error signature)`
   - fix: postgresql.sh: confined root has no dac_override, so [ -s PGDATA/PG_VERSION ] on the 0700 _daemon_ dir is false on an existing cluster and every restart hit rm -rf PGDATA. Check with _setpriv test -s, and refuse to wipe when base/ or global/ exist.
@@ -59,6 +59,8 @@ Known gaps:
 - 2026-11-27 21:32 **test-fail**: `endpoint http://127.0.0.1:3001 unreachable (000)`
   - fix: pnpm 12 under destructive-mode sudo: ERR_PNPM_SUDO_NOT_SUPPORTED on pnpm config set -> unset SUDO_USER SUDO_UID SUDO_GID SUDO_COMMAND in build-immich.sh before any pnpm call. Also: a failed build left an older all-dev-immich_*.snap in the builder dir and forge reported BUILT + tested that stale file.
 - 2026-11-27 22:08 **test-fail**: `endpoint http://127.0.0.1:3001 unreachable (000)`
+  - fix: _none recorded_ (`forge lessons fix all-dev-immich "..."`)
+- 2026-11-28 03:15 **test-fail**: `endpoint http://127.0.0.1:3001 unreachable (000)`
   - fix: _none recorded_ (`forge lessons fix all-dev-immich "..."`)
 
 ## Verified pitfalls for the npm stack (proven on other snaps)
