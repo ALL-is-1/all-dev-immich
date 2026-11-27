@@ -1,0 +1,57 @@
+#!/bin/bash
+# Service wrapper for all-dev-immich's `postgresql` app: PostgreSQL 16 + VectorChord,
+# loopback only, on a 5-digit port (the host network namespace is shared by every snap).
+#
+# Postgres refuses to run as root, so it runs as the snap's _daemon_ user. PGDATA is
+# 0700 _daemon_, and confined root has no dac_override: EVERY check of PGDATA must run
+# as _daemon_ (a root-side `[ -s PG_VERSION ]` reads false on a live cluster — that is
+# how the hand-built rev 11 decided to `rm -rf` its own database on each restart).
+set -euo pipefail
+
+PGPORT=12218
+PGBIN="$SNAP/usr/lib/postgresql/16/bin"
+export PGDATA="$SNAP_COMMON/postgresql/database"
+export LD_LIBRARY_PATH="$SNAP/usr/lib/x86_64-linux-gnu:$SNAP/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LC_ALL=C.UTF-8 LANG=C.UTF-8
+
+as_daemon() { setpriv --clear-groups --reuid _daemon_ --regid _daemon_ -- "$@"; }
+log() { echo "postgresql-wrapper: $*"; }
+
+mkdir -p "$SNAP_COMMON/postgresql"
+chown _daemon_:_daemon_ "$SNAP_COMMON/postgresql"
+
+if ! as_daemon test -s "$PGDATA/PG_VERSION"; then
+  if as_daemon test -d "$PGDATA/base" || as_daemon test -d "$PGDATA/global"; then
+    log "ERROR: $PGDATA holds cluster data but no readable PG_VERSION; refusing to re-initialise"
+    exit 1
+  fi
+  log "initialising a new cluster in $PGDATA"
+  # Only an empty or half-created dir gets here (a failed initdb leaves no PG_VERSION).
+  as_daemon rm -rf "$PGDATA" 2>/dev/null || rm -rf "$PGDATA"
+  mkdir -p "$PGDATA"
+  chown _daemon_:_daemon_ "$PGDATA"
+  chmod 700 "$PGDATA"
+  as_daemon "$PGBIN/initdb" --pgdata="$PGDATA" --username=postgres \
+    --auth=trust --encoding=UTF8 --locale=C.UTF-8
+fi
+
+PGVER="$(as_daemon cat "$PGDATA/PG_VERSION")"
+if [ "$PGVER" != "16" ]; then
+  log "ERROR: $PGDATA is a PostgreSQL $PGVER cluster; this snap runs PostgreSQL 16"
+  exit 1
+fi
+
+# A crash can leave a stale postmaster.pid that blocks startup.
+if as_daemon test -f "$PGDATA/postmaster.pid"; then
+  pid="$(as_daemon head -1 "$PGDATA/postmaster.pid" || true)"
+  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+    log "removing stale postmaster.pid (pid $pid)"
+    as_daemon rm -f "$PGDATA/postmaster.pid"
+  fi
+fi
+
+log "starting PostgreSQL 16 on 127.0.0.1:$PGPORT"
+exec setpriv --clear-groups --reuid _daemon_ --regid _daemon_ -- \
+  "$PGBIN/postgres" -D "$PGDATA" -h 127.0.0.1 -p "$PGPORT" \
+  -k "$SNAP_COMMON/postgresql" \
+  -c shared_preload_libraries=vchord.so
