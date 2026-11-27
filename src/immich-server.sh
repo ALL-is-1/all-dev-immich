@@ -24,7 +24,7 @@ _mlon="$(snapctl get ml.enabled)"
 _mlcache="$(snapctl get ml.cache)"
 
 # Variables consumed by immich
-# export DB_PORT="${_pgport:-5433}"
+# export DB_PORT="${_pgport:-12218}"
 # export DB_URL="${_pgurl:-127.0.0.1}"
 # export DB_HOSTNAME="$DB_URL"
 # export DB_DATABASE_NAME="${_pgdbname:-immich}"
@@ -33,11 +33,11 @@ _mlcache="$(snapctl get ml.cache)"
 # export PGDATA="${_pgdata:-$SNAP_COMMON/postgresql/database}"
 # export DB_DATA_LOCATION="${PGDATA}"
 
-# export REDIS_PORT="${_redisport:-6379}"
+# export REDIS_PORT="${_redisport:-21964}"
 # export REDIS_HOSTNAME="${_redishostname:-127.0.0.1}"
 
 export IMMICH_HOST="${_host:-0.0.0.0}"
-export IMMICH_PORT="${_port:-3001}"
+export IMMICH_PORT="${_port:-16753}"
 export UPLOAD_LOCATION="${_uploadloc:-$SNAP_COMMON/upload}"
 export IMMICH_MEDIA_LOCATION="${_medialoc:-$SNAP_COMMON/media}"
 export IMMICH_API_METRICS_PORT="${_apimetricsport:-3004}"
@@ -49,7 +49,7 @@ export NVIDIA_VISIBLE_DEVICES=all
 # ML is hardcoded on (the ml service is install-mode enabled).
 export IMMICH_MACHINE_LEARNING_ENABLED="${_mlon:-true}"
 export MACHINE_LEARNING_CACHE_FOLDER="${_mlcache:-$SNAP_COMMON/cache}"
-export IMMICH_MACHINE_LEARNING_URL=http://127.0.0.1:3003
+export IMMICH_MACHINE_LEARNING_URL=http://127.0.0.1:26899
 
 # Node is dumb and requires package.json in $PWD for `node <foo>` to work
 cd "${SNAP}/usr/lib/immich/app/server"
