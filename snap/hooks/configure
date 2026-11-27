@@ -12,7 +12,7 @@ APPLIED="$SNAP_COMMON/state/applied-config"
 CONFIG_ENV="$SNAP_COMMON/state/config.env"
 # Every key the wrapper reads via `cfg <key>`. Add the app's own keys here
 # (e.g. "port bind redis-port api-token").
-CONFIG_KEYS="port bind"
+CONFIG_KEYS="port bind storage.path"
 
 log() { mkdir -p "$LOG_DIR"; echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE" 2>/dev/null || echo "$1"; }
 fail() { log "ERROR: $1"; echo "$1" >&2; exit 1; }
@@ -28,6 +28,22 @@ validate() {
   if [ -n "$bind" ]; then
     case "$bind" in *[!0-9a-fA-F.:]*) fail "bind must be an IP address: '$bind'" ;; esac
   fi
+  # storage.path: set by allDrive, the app's folder on a USB disk or a NAS share
+  local sp
+  sp="$(snapctl get storage.path)"
+  if [ -n "$sp" ]; then
+    case "$sp" in
+      /media/*|/run/media/*|/mnt/*) ;;
+      *) fail "storage.path must be on a USB disk or share (/media/...): '$sp'" ;;
+    esac
+    case "$sp" in *..*|*[[:space:]]*) fail "storage.path is not a plain path: '$sp'" ;; esac
+  fi
+}
+
+# storage.dirs tells allDrive which folders of $SNAP_COMMON can move to a USB disk or a
+# share (docs/STORAGE.md in allDrive). Set on every configure, so a refresh keeps it.
+declare_storage() {
+  if [ "$(snapctl get storage.dirs)" != "media" ]; then snapctl set storage.dirs=media; fi
 }
 
 # snapd commits `snap set` values only AFTER this hook exits, but a `snapctl restart`
@@ -64,6 +80,7 @@ apply() {
 
 main() {
   validate
+  declare_storage
   apply
 }
 
