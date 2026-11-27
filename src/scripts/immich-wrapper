@@ -1,0 +1,63 @@
+#!/bin/bash
+# Service wrapper for all-dev-immich's `daemon` app: the Immich server (API + web UI).
+# Waits for the bundled PostgreSQL, makes sure the `immich` database and its extensions
+# exist, then execs node IN THE FOREGROUND.
+set -euo pipefail
+
+# cfg <key>: the value the configure hook last validated (state/config.env), else
+# `snapctl get` (a restart from the configure hook runs before snapd commits the values).
+cfg() {
+  local line
+  if line=$(grep -m1 "^$1=" "$SNAP_COMMON/state/config.env" 2>/dev/null) && [ -n "${line#*=}" ]; then
+    printf '%s' "${line#*=}"
+  else
+    snapctl get "$1"
+  fi
+}
+
+# --- Config (snap set all-dev-immich port=… bind=…; seeded by snap/hooks/install) ----
+PORT=$(cfg port); PORT=${PORT:-16753}
+BIND=$(cfg bind); BIND=${BIND:-0.0.0.0}
+
+# --- Internal services (5-digit rule; fixed, loopback only) ---------------------------
+PGPORT=12218
+REDISPORT=21964
+MLPORT=26899
+
+# --- Paths (R5: everything writable under $SNAP_COMMON) --------------------------------
+export HOME="$SNAP_COMMON/home"
+mkdir -p "$HOME" "$SNAP_COMMON/state" "$SNAP_COMMON/media"
+export LD_LIBRARY_PATH="$SNAP/usr/lib/x86_64-linux-gnu:$SNAP/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# jellyfin-ffmpeg (ffmpeg/ffprobe), postgres client tools, node, perl (exiftool)
+export PATH="$SNAP/usr/lib/jellyfin-ffmpeg:$SNAP/usr/lib/postgresql/16/bin:$SNAP/usr/bin:$PATH"
+
+# --- Immich environment ----------------------------------------------------------------
+export IMMICH_HOST="$BIND" IMMICH_PORT="$PORT"
+export IMMICH_MEDIA_LOCATION="$SNAP_COMMON/media"
+export IMMICH_BUILD_DATA="$SNAP/usr/lib/immich/build"
+export IMMICH_MACHINE_LEARNING_URL="http://127.0.0.1:${MLPORT}"
+export DB_HOSTNAME=127.0.0.1 DB_PORT="$PGPORT" DB_USERNAME=postgres DB_PASSWORD=postgres DB_DATABASE_NAME=immich
+export DB_VECTOR_EXTENSION=vectorchord
+export REDIS_HOSTNAME=127.0.0.1 REDIS_PORT="$REDISPORT"
+export NODE_ENV=production IMMICH_ENV=production
+export IMMICH_SOURCE_REF="v3.4.2" IMMICH_REPOSITORY=immich-app/immich
+export IMMICH_REPOSITORY_URL=https://github.com/immich-app/immich
+CPUS="$(nproc 2>/dev/null || echo 4)"
+[ "$CPUS" -gt 4 ] && export UV_THREADPOOL_SIZE="$CPUS"
+
+# --- Database: wait, then create `immich` + extensions once -------------------------------
+for i in $(seq 1 90); do
+  pg_isready -h 127.0.0.1 -p "$PGPORT" -q && break
+  [ "$i" -eq 90 ] && { echo "immich-wrapper: PostgreSQL not ready after 180s" >&2; exit 1; }
+  sleep 2
+done
+PSQL=(psql -h 127.0.0.1 -p "$PGPORT" -U postgres -v ON_ERROR_STOP=1 -qtA)
+if [ "$("${PSQL[@]}" -d postgres -c "SELECT 1 FROM pg_database WHERE datname='immich'")" != "1" ]; then
+  echo "immich-wrapper: creating database immich"
+  "${PSQL[@]}" -d postgres -c "CREATE DATABASE immich"
+fi
+"${PSQL[@]}" -d immich -c "CREATE EXTENSION IF NOT EXISTS vchord CASCADE; CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;"
+
+# Upstream runs the server from its own directory (read-only is fine).
+cd "$SNAP/usr/lib/immich/server"
+exec "$SNAP/usr/bin/node" "$SNAP/usr/lib/immich/server/dist/main.js"
