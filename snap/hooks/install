@@ -1,0 +1,52 @@
+#!/bin/bash
+# install hook — runs ONCE, on first install (not on refresh).
+#   1. create the runtime directories under $SNAP_COMMON
+#   2. seed the snap config defaults (port, bind) so `snap get all-dev-immich` is populated
+#   3. copy the shipped defaults ($SNAP/etc/all-dev-immich/*.default, from src/configs/)
+#      to $SNAP_COMMON/config/<name> — the .default suffix dropped, never overwriting
+set -e
+
+CONFIG_SOURCE="$SNAP/etc/all-dev-immich"
+CONFIG_DEST="$SNAP_COMMON/config"
+LOG_DIR="$SNAP_COMMON/logs"
+LOG_FILE="$LOG_DIR/install.log"
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE" 2>/dev/null || echo "$1"; }
+
+create_directories() {
+  mkdir -p "$SNAP_COMMON/state" "$CONFIG_DEST" "$LOG_DIR"
+  log "INFO: runtime dirs ready under $SNAP_COMMON (state, config, logs)"
+}
+
+seed_snap_config() {
+  # if-blocks, NOT `[ test ] && cmd`: under `set -e` the latter exits 1 — failing the
+  # hook and therefore the install — whenever the key is already set.
+  if [ -z "$(snapctl get port)" ]; then snapctl set port=16753; fi
+  # bind/listen address: 0.0.0.0 = LAN-reachable, 127.0.0.1 = loopback only
+  if [ -z "$(snapctl get bind)" ]; then snapctl set bind=0.0.0.0; fi
+  log "INFO: snap config port=$(snapctl get port) bind=$(snapctl get bind)"
+}
+
+copy_default_configs() {
+  [ -d "$CONFIG_SOURCE" ] || return 0
+  local src name
+  for src in "$CONFIG_SOURCE"/*.default; do
+    [ -f "$src" ] || continue
+    name="$(basename "$src" .default)"
+    if [ -e "$CONFIG_DEST/$name" ]; then
+      log "INFO: keeping existing config/$name"
+    else
+      cp "$src" "$CONFIG_DEST/$name"
+      log "INFO: installed config/$name"
+    fi
+  done
+}
+
+main() {
+  create_directories
+  seed_snap_config
+  copy_default_configs
+  log "SUCCESS: install hook done"
+}
+
+main "$@"
