@@ -8,7 +8,7 @@ bits (especially the snapd config-key rule).
 
 Baseline: a self-contained snap that bundles PostgreSQL 16, Redis and FFmpeg
 and runs Immich as native snapd services (`postgresql`, `redis`, `createdb`,
-`server`, `ml`). The web server listens on **:3001**.
+`server`, `ml`). The web server listens on **:16753**.
 
 ---
 
@@ -39,7 +39,7 @@ and runs Immich as native snapd services (`postgresql`, `redis`, `createdb`,
   python and execs the engine; degrades gracefully (idles / no-ops) if no
   interpreter is found, so it can never fail install/refresh.
 - `ct-engine/plugin.yaml` — sidecar manifest. `config: {}` (no Tower-settable
-  app config); reports `Immich: http://<ip>:3001` on callbacks every 5 min.
+  app config); reports `Immich: http://<ip>:16753` on callbacks every 5 min.
 - `snapcraft.yaml`: new `ct-engine` app (`command: bin/ct-engine-run run`,
   `install-mode: enable`) and parts `ct-engine` (engine + launcher + manifest)
   and `ct-runtime` (ca-certificates for HTTPS callbacks). python3 is already
