@@ -1,0 +1,70 @@
+#!/bin/bash
+# configure hook — runs after install and on every `snap set`.
+#   1. validate the values (unset is fine: the install hook seeds the defaults)
+#   2. restart the daemon ONLY if the snap's config actually changed (any key — port,
+#      bind, or an app-specific one like rpc-<chainId>), so a no-op `snap set` never
+#      bounces the service
+set -e
+
+LOG_DIR="$SNAP_COMMON/logs"
+LOG_FILE="$LOG_DIR/configure.log"
+APPLIED="$SNAP_COMMON/state/applied-config"
+CONFIG_ENV="$SNAP_COMMON/state/config.env"
+# Every key the wrapper reads via `cfg <key>`. Add the app's own keys here
+# (e.g. "port bind redis-port api-token").
+CONFIG_KEYS="port bind"
+
+log() { mkdir -p "$LOG_DIR"; echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE" 2>/dev/null || echo "$1"; }
+fail() { log "ERROR: $1"; echo "$1" >&2; exit 1; }
+
+validate() {
+  local port bind
+  port="$(snapctl get port)"
+  if [ -n "$port" ]; then
+    case "$port" in *[!0-9]*) fail "port must be numeric: '$port'" ;; esac
+    if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then fail "port out of range (1-65535): $port"; fi
+  fi
+  bind="$(snapctl get bind)"
+  if [ -n "$bind" ]; then
+    case "$bind" in *[!0-9a-fA-F.:]*) fail "bind must be an IP address: '$bind'" ;; esac
+  fi
+}
+
+# snapd commits `snap set` values only AFTER this hook exits, but a `snapctl restart`
+# issued here starts the service BEFORE that, so the wrapper's `snapctl get` would
+# still return the OLD values. Hand the wrapper the new values through a file instead.
+write_config_env() {
+  local k tmp
+  mkdir -p "$(dirname "$CONFIG_ENV")"
+  tmp="$CONFIG_ENV.tmp"
+  (umask 077; : > "$tmp")
+  for k in $CONFIG_KEYS; do
+    printf '%s=%s\n' "$k" "$(snapctl get "$k")" >> "$tmp"
+  done
+  mv -f "$tmp" "$CONFIG_ENV"
+}
+
+apply() {
+  local now
+  write_config_env
+  # Compare every key the wrapper reads (CONFIG_KEYS), not just port/bind.
+  # (`snapctl get -d` with no key fails, which used to silently skip secret changes.)
+  now="$(cat "$CONFIG_ENV")"
+  if [ "$(cat "$APPLIED" 2>/dev/null)" = "$now" ]; then
+    return 0                                  # nothing this snap reads has changed
+  fi
+  mkdir -p "$(dirname "$APPLIED")"
+  (umask 077; echo "$now" > "$APPLIED")     # may hold secrets (tokens, passwords)
+  # At install, configure runs before services start — nothing to restart yet.
+  if snapctl services "$SNAP_INSTANCE_NAME.daemon" 2>/dev/null | grep -q ' active'; then
+    log "INFO: config changed — restarting daemon"
+    snapctl restart "$SNAP_INSTANCE_NAME.daemon"
+  fi
+}
+
+main() {
+  validate
+  apply
+}
+
+main "$@"
