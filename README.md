@@ -40,7 +40,7 @@ possible to use this snap with a host-installed postgresql however.
 
 ## Usage
 
-The web UI will be available at the default Immich address <http://localhost:3001>.
+The web UI will be available at the default Immich address <http://localhost:16753>.
 
 Many configuration options are configurable, such as ports and file locations.
 Please refer to [the server wrapper](src/immich-server.sh) for some ideas on
