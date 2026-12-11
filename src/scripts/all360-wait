@@ -1,0 +1,27 @@
+#!/bin/sh
+# all360-wait: start the app only once its cloud folder is mounted.
+# Use it in front of the app's own command:
+#   command: bin/all360-wait $SNAP/bin/my-app --flag
+# Connector kit version 4.2. Does not read /proc mount tables (a strict snap may
+# not): a mounted folder has a different device number from its parent.
+set -eu
+MNT="$(snapctl get all360.mount-path 2>/dev/null || true)"
+MNT="${MNT:-$SNAP_COMMON/cloud}"
+WAIT="${ALL360_WAIT_SECONDS:-240}"
+
+all360_mounted() {
+  [ -d "$1" ] && [ "$(stat -L -c %d "$1" 2>/dev/null)" != "$(stat -c %d "$1/../" 2>/dev/null)" ] && [ -n "$(stat -L -c %d "$1" 2>/dev/null)" ]
+}
+
+if snapctl is-connected cloud-storage; then
+  i=0
+  until all360_mounted "$MNT"; do
+    i=$((i + 2))
+    if [ "$i" -gt "$WAIT" ]; then
+      echo "all360-wait: $MNT is not mounted after ${WAIT}s; stopping so the service retries" >&2
+      exit 1
+    fi
+    sleep 2
+  done
+fi
+exec "$@"
