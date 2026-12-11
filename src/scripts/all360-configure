@@ -1,0 +1,36 @@
+#!/bin/sh
+# all360-configure: check the all360.* settings of this app snap. Call it from
+# the snap's configure hook; a non-zero exit makes snapd refuse the snap set
+# and keep the old values (Landscape shows the message).
+#
+#   "$SNAP/bin/all360-configure" || exit 1
+#
+# Connector kit version 4.2.
+set -eu
+err() { echo "$*" >&2; exit 1; }
+
+use="$(snapctl get all360.storage 2>/dev/null || true)"
+case "$use" in ""|cloud|local) ;; *) err "all360.storage: cloud or local" ;; esac
+
+mnt="$(snapctl get all360.mount-path 2>/dev/null || true)"
+if [ -n "$mnt" ]; then
+  case "$mnt" in *..*|*[[:space:]]*) err "all360.mount-path: no spaces or .." ;; esac
+  case "$mnt" in "$SNAP_COMMON"/?*) ;; *) err "all360.mount-path: must be inside $SNAP_COMMON" ;; esac
+  rel="${mnt#"$SNAP_COMMON"/}"
+  case "$rel" in all360|all360/*|.all360*) err "all360.mount-path: $rel is reserved for the kit" ;; esac
+  # Must not be one of the app's own folders (folders.conf).
+  conf="$SNAP/all360/folders.conf"
+  if [ -r "$conf" ]; then
+    for f in $(sed -e 's/#.*//' "$conf" | awk 'NF {print $1}'); do
+      case "$rel/" in "$f"/*) err "all360.mount-path: must not be inside $f (a folder in folders.conf)" ;; esac
+      case "$f/" in "$rel"/*) err "all360.mount-path: must not contain $f (a folder in folders.conf)" ;; esac
+    done
+  fi
+fi
+
+mode="$(snapctl get all360.cache-mode 2>/dev/null || true)"
+case "$mode" in ""|off|minimal|writes|full) ;; *) err "all360.cache-mode: off, minimal, writes or full" ;; esac
+
+size="$(snapctl get all360.cache-size 2>/dev/null || true)"
+[ -z "$size" ] || printf '%s' "$size" | grep -Eq '^[0-9]{1,5}[KMG]$' || err "all360.cache-size: a size such as 5G"
+exit 0
