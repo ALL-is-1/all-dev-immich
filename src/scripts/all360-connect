@@ -1,0 +1,153 @@
+#!/bin/bash
+# all360-connect: mount the connected all-360storage storage area as an
+# ordinary folder inside THIS snap. Runs as a daemon of the app snap.
+# Connector kit version 4.2.
+#
+# Mount point: a strict snap may mount FUSE (fuse-support) but may NOT unmount
+# it: the interface has no umount rule, so rclone's own unmount at stop is
+# refused and a dead mount ("Transport endpoint is not connected") stays at
+# the old path until the snap's mount namespace is rebuilt (reboot). So every
+# start mounts at a NEW empty folder, $SNAP_COMMON/.all360-mnt/<id>, and
+# all360.mount-path (default $SNAP_COMMON/cloud) is a symlink that is switched
+# to it once it is mounted. Dead mounts left behind hold no data and vanish at
+# the next reboot.
+#
+# Needs in the app snap: the cloud-storage content plug and fuse-support,
+# both connected. Settings (optional, with snap set on the APP snap):
+#   all360.mount-path   default $SNAP_COMMON/cloud
+#   all360.cache-mode   default full   (off | minimal | writes | full)
+#   all360.cache-size   default 5G     (local space for files waiting to upload)
+set -eu
+
+fail() {
+  # Pause before exiting so the journal can still tie these lines to the
+  # service (a process that exits at once loses them from `snap logs`).
+  echo "all360-connect: $*" >&2
+  sleep 2
+  exit 1
+}
+
+# The plug's target names this snap: target: $SNAP_COMMON/all360/<snap name>
+# (all-360storage reads it to decide whether this snap may connect).
+SOCK="$SNAP_COMMON/all360/$SNAP_NAME/webdav.sock"
+MNT="$(snapctl get all360.mount-path 2>/dev/null || true)"
+MNT="${MNT:-$SNAP_COMMON/cloud}"
+MODE="$(snapctl get all360.cache-mode 2>/dev/null || true)"
+MODE="${MODE:-full}"
+SIZE="$(snapctl get all360.cache-size 2>/dev/null || true)"
+SIZE="${SIZE:-5G}"
+CACHE="$SNAP_COMMON/.all360-cache"
+
+case "$MNT" in
+  "$SNAP_COMMON"/?*) ;;
+  *) fail "all360.mount-path must be inside \$SNAP_COMMON" ;;
+esac
+case "$MODE" in off|minimal|writes|full) ;; *) fail "bad all360.cache-mode" ;; esac
+echo "$SIZE" | grep -Eq '^[0-9]+[KMG]$' || fail "bad all360.cache-size"
+
+# Not connected yet: nothing to mount. Stay idle instead of failing in a loop;
+# the app's connect-plug-cloud-storage hook restarts this service.
+if ! snapctl is-connected cloud-storage; then
+  echo "all360-connect: cloud-storage is not connected; idle" >&2
+  exec sleep infinity
+fi
+if ! snapctl is-connected fuse-support; then
+  echo "all360-connect: connect fuse-support first: snap connect $SNAP_INSTANCE_NAME:fuse-support" >&2
+  exec sleep infinity
+fi
+
+umask 077
+MROOT="$SNAP_COMMON/.all360-mnt"
+mkdir -p "$CACHE" "$MROOT" "$(dirname "$MNT")"
+
+# all360.mount-path must be a symlink (or absent). Kit 4.1 and earlier made it
+# a real folder; replace it if it is an empty folder. A dead mount there (from
+# an earlier kit) can't be removed by a strict snap: it needs a reboot once.
+# (A dead mount can't even be stat'ed, so look for its name in the parent.)
+if [ -L "$MNT" ]; then
+  :
+elif [ -d "$MNT" ]; then
+  rmdir "$MNT" 2>/dev/null || fail "$MNT is a folder with files or a mount left by an earlier version; reboot the device once (a strict snap can't unmount), then this starts normally"
+elif ls -a "$(dirname "$MNT")" 2>/dev/null | grep -qxF "$(basename "$MNT")"; then
+  fail "$MNT is a dead mount left by an earlier version (Transport endpoint is not connected); reboot the device once, then this starts normally"
+fi
+
+# Wait for all-360storage; after a reboot it may start after this snap.
+i=0
+until [ -S "$SOCK" ]; do
+  i=$((i + 1))
+  [ "$i" -gt 90 ] && fail "no storage socket at $SOCK. Does the storage area on the connected slot exist and serve? (sudo all-360storage.status)"
+  sleep 2
+done
+
+# A fresh mount point for this run. Remove the earlier ones that are plain
+# empty folders; dead mounts refuse rmdir and stay until the next reboot.
+ID="$(date +%s)-$$"
+TARGET="$MROOT/$ID"
+for d in "$MROOT"/*; do
+  [ "$d" = "$MROOT/*" ] && break
+  rmdir "$d" 2>/dev/null || true
+done
+left="$(ls "$MROOT" 2>/dev/null | wc -l)"
+[ "$left" -gt 0 ] && echo "all360-connect: $left earlier mount point(s) left until the next reboot (a strict snap can't unmount; harmless)" >&2
+mkdir -p "$TARGET"
+
+mounted() {
+  [ -d "$1" ] && [ "$(stat -c %d "$1" 2>/dev/null)" != "$(stat -c %d "$1/.." 2>/dev/null)" ]
+}
+
+echo "all360-connect: mounting $SOCK at $TARGET, shown as $MNT (cache $MODE, $SIZE)" >&2
+
+# Two things rclone needs inside a strict snap:
+#  * argv[0] must not start with /snap/: rclone then replaces any mount error
+#    with "mounting is not supported when running from snap", hiding the
+#    real one. exec -a gives it a neutral name.
+#  * --allow-non-empty skips rclone's own "already mounted?" check, which
+#    reads /proc/self/mountinfo (not readable by a strict snap). The mount
+#    point is always a new, empty folder anyway.
+# :webdav: is an on-the-fly remote: no config file and no cloud credentials here.
+(
+  exec -a all360-rclone "$SNAP/bin/rclone" mount :webdav: "$TARGET" \
+    --webdav-url http://localhost \
+    --webdav-unix-socket "$SOCK" \
+    --webdav-vendor rclone \
+    --config /dev/null \
+    --cache-dir "$CACHE" \
+    --vfs-cache-mode "$MODE" \
+    --vfs-cache-max-size "$SIZE" \
+    --dir-cache-time 30s \
+    --umask 077 \
+    --allow-non-empty \
+    --log-level NOTICE
+) &
+pid=$!
+# Switch all360.mount-path to the new mount once it is up (atomic rename).
+i=0
+until mounted "$TARGET"; do
+  kill -0 "$pid" 2>/dev/null || break
+  i=$((i + 1))
+  if [ "$i" -gt 60 ]; then
+    echo "all360-connect: $TARGET is not mounted after 60 s; stopping" >&2
+    kill -TERM "$pid" 2>/dev/null || true
+    break
+  fi
+  sleep 1
+done
+if mounted "$TARGET"; then
+  ln -sfn "$TARGET" "$MNT.new.$$"
+  mv -T "$MNT.new.$$" "$MNT"
+  echo "all360-connect: mounted; $MNT -> $TARGET" >&2
+fi
+# Pass stop/restart on to rclone. Its unmount is refused (see the top); the
+# mount point is left dead and the next start uses a new one.
+trap 'kill -TERM "$pid" 2>/dev/null' TERM INT
+# wait returns early when a signal arrives; keep waiting until rclone has
+# finished, then take its own exit code.
+while kill -0 "$pid" 2>/dev/null; do wait "$pid" 2>/dev/null || true; done
+rc=0
+wait "$pid" 2>/dev/null || rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "all360-connect: rclone mount stopped with code $rc" >&2
+  sleep 2
+fi
+exit "$rc"
