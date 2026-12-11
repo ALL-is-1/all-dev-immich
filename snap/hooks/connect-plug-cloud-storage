@@ -1,0 +1,6 @@
+#!/bin/sh
+# all-360storage connector kit 4.2: the storage area was connected or
+# disconnected. Restart every service of this snap: cloud-mount mounts or
+# idles, and all360-run moves the app's folders to the cloud or back.
+snapctl restart "$SNAP_INSTANCE_NAME" || true
+exit 0
