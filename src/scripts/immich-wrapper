@@ -26,34 +26,14 @@ MLPORT=26899
 
 # --- Paths (R5: everything writable under $SNAP_COMMON) --------------------------------
 export HOME="$SNAP_COMMON/home"
-mkdir -p "$HOME" "$SNAP_COMMON/state"
-
-# --- Where the photos are (allDrive: docs/STORAGE.md) ------------------------------------
-# storage.path, set by allDrive, is the app's folder on a USB disk or a NAS share; the
-# photo library is then <storage.path>/media. Only start when that disk or share is
-# really there (allDrive's marker file): never fall back to the node's own drive, which
-# would fill it up. Immich moves the paths in its database itself when the folder changes.
-STORAGE=$(cfg storage.path)
-if [ -n "$STORAGE" ]; then
-  if [ ! -f "$STORAGE/.alldrive-storage.json" ] || [ ! -d "$STORAGE/media" ]; then
-    echo "immich-wrapper: the disk or share with the photos ($STORAGE) is not connected; not starting" >&2
-    sleep 30
-    exit 1
-  fi
-  MEDIA="$STORAGE/media"
-else
-  MEDIA="$SNAP_COMMON/media"
-  mkdir -p "$MEDIA"
-fi
-# tell allDrive where the photos are now (it deletes the old copy once it sees this)
-printf '%s\n' "${STORAGE:-internal}" > "$SNAP_COMMON/.storage-in-use"
+mkdir -p "$HOME" "$SNAP_COMMON/state" "$SNAP_COMMON/media"
 export LD_LIBRARY_PATH="$SNAP/usr/lib/x86_64-linux-gnu:$SNAP/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # jellyfin-ffmpeg (ffmpeg/ffprobe), postgres client tools, node, perl (exiftool)
 export PATH="$SNAP/usr/lib/jellyfin-ffmpeg:$SNAP/usr/lib/postgresql/16/bin:$SNAP/usr/bin:$PATH"
 
 # --- Immich environment ----------------------------------------------------------------
 export IMMICH_HOST="$BIND" IMMICH_PORT="$PORT"
-export IMMICH_MEDIA_LOCATION="$MEDIA"
+export IMMICH_MEDIA_LOCATION="$SNAP_COMMON/media"
 export IMMICH_BUILD_DATA="$SNAP/usr/lib/immich/build"
 export IMMICH_MACHINE_LEARNING_URL="http://127.0.0.1:${MLPORT}"
 export DB_HOSTNAME=127.0.0.1 DB_PORT="$PGPORT" DB_USERNAME=postgres DB_PASSWORD=postgres DB_DATABASE_NAME=immich
