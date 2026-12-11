@@ -1,0 +1,152 @@
+#!/bin/sh
+# all360-run: start the app with its file folders in the all-360storage area
+# (when connected) or on the device (when not). Put it in front of the app's
+# own command in snapcraft.yaml:
+#
+#   command: bin/all360-run bin/my-app-launcher --flag
+#
+# Connector kit version 4.2. Generic: the folders come from
+# $SNAP/all360/folders.conf, the only app-specific file of the kit.
+#
+# Each folder in folders.conf is a path under $SNAP_COMMON. On every start:
+#   cloud  (all360.storage=cloud, the default, and cloud-storage connected):
+#          wait until the cloud folder is mounted, then make the local path a
+#          link to <mount>/<cloud folder>. Files already there locally are
+#          copied to the cloud the first time (only into an empty cloud
+#          folder) and the local copy is kept in $SNAP_COMMON/.all360-local/.
+#   local  (not connected, or all360.storage=local): the local path is an
+#          ordinary folder again; files written to the cloud stay in the cloud.
+# The app keeps using its usual paths, so its launcher needs no change.
+# Connected but not mounted: exit 1 so systemd retries. Never fall back to
+# local silently; that would split one library in two places.
+# Nothing is ever deleted.
+set -eu
+umask 077
+
+say() { echo "all360-run: $*" >&2; }
+die() { say "$*"; sleep 2; exit 1; }   # pause: let the journal keep the line
+
+[ $# -ge 1 ] || die "usage: all360-run <command> [args...]"
+
+CONF="${ALL360_FOLDERS:-$SNAP/all360/folders.conf}"
+USE="$(snapctl get all360.storage 2>/dev/null || true)"; USE="${USE:-cloud}"
+MNT="$(snapctl get all360.mount-path 2>/dev/null || true)"
+MNT="${MNT:-$SNAP_COMMON/cloud}"
+WAIT="${ALL360_WAIT_SECONDS:-240}"
+ASIDE="$SNAP_COMMON/.all360-local"
+
+case "$USE" in cloud|local) ;; *) die "all360.storage must be cloud or local" ;; esac
+case "$MNT" in "$SNAP_COMMON"/*) ;; *) die "all360.mount-path must be inside \$SNAP_COMMON" ;; esac
+
+all360_mounted() {
+  [ -d "$1" ] && [ "$(stat -L -c %d "$1" 2>/dev/null)" != "$(stat -c %d "$1/../" 2>/dev/null)" ] && [ -n "$(stat -L -c %d "$1" 2>/dev/null)" ]
+}
+
+# A folder name: relative, plain characters, no "..", not a kit folder.
+check_name() {
+  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$' \
+    || die "folders.conf: bad folder name '$1'"
+  case "/$1/" in */../*|*/./*) die "folders.conf: bad folder name '$1'" ;; esac
+  case "$1" in all360|all360/*|cloud|cloud/*|.all360*) die "folders.conf: '$1' is reserved for the kit" ;; esac
+  mnt_rel="${MNT#"$SNAP_COMMON"/}"
+  case "$1" in "$mnt_rel"|"$mnt_rel"/*) die "folders.conf: '$1' is inside the mount path" ;; esac
+}
+
+empty_dir() { [ -d "$1" ] && [ -z "$(ls -A "$1" 2>/dev/null)" ]; }
+
+# Move a local folder aside, never over an older one.
+move_aside() {
+  dest="$ASIDE/$2"
+  [ -e "$dest" ] && dest="$dest.$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$(dirname "$dest")"
+  mv "$1" "$dest"
+  say "kept the device copy of $2 in $dest"
+}
+
+to_cloud() {   # $1 local name, $2 cloud name
+  L="$SNAP_COMMON/$1"; C="$MNT/$2"
+  mkdir -p "$C"
+  if [ -L "$L" ]; then
+    [ "$(readlink "$L")" = "$C" ] && return 0
+    rm -f "$L"                                 # link to an old mount path
+  elif [ -d "$L" ]; then
+    if empty_dir "$L"; then
+      rmdir "$L"
+    elif empty_dir "$C"; then
+      # The copy passes through the mount's cache on this disk until it is
+      # uploaded, so it needs about its own size free again. Refuse rather
+      # than fill the disk; the device copy stays and the app does not start.
+      need_k="$(du -sk "$L" 2>/dev/null | awk '{print $1}')"
+      free_k="$(df -Pk "$SNAP_COMMON" 2>/dev/null | awk 'NR==2 {print $4}')"
+      if [ -n "$need_k" ] && [ -n "$free_k" ] && [ $((need_k + need_k / 10 + 1048576)) -gt "$free_k" ]; then
+        say "$1 holds $((need_k / 1024)) MB; copying it to the cloud needs that much free space on the device for staging (plus 1 GB), and only $((free_k / 1024)) MB is free."
+        say "Free space, or copy $L to the storage area in parts (all-360storage web page, Upload), or set all360.storage=local. Retrying in 5 minutes."
+        sleep 300
+        exit 1
+      fi
+      say "copying existing $1 ($((need_k / 1024)) MB) to the cloud storage area (first connection); the app starts when it is done"
+      cp -a "$L/." "$C/" || die "copying $1 to the cloud failed; will retry"
+      move_aside "$L" "$1"
+    else
+      say "$1 has files on the device and in the cloud; using the cloud folder"
+      move_aside "$L" "$1"
+    fi
+  elif [ -e "$L" ]; then
+    die "$L is not a folder"
+  fi
+  mkdir -p "$(dirname "$L")"
+  ln -s "$C" "$L"
+  say "$1 -> cloud storage area ($C)"
+}
+
+to_local() {   # $1 local name
+  L="$SNAP_COMMON/$1"
+  if [ -L "$L" ]; then
+    rm -f "$L"
+    if [ -d "$ASIDE/$1" ] && [ ! -e "$L" ]; then
+      mkdir -p "$(dirname "$L")"
+      mv "$ASIDE/$1" "$L"
+      say "$1: restored the device copy from before the cloud connection"
+    fi
+    say "$1: files written while connected stay in the cloud storage area"
+  fi
+  mkdir -p "$L"
+  chmod 0700 "$L" 2>/dev/null || true
+  say "$1 -> device ($L)"
+}
+
+# Read folders.conf: "<local folder> [<cloud folder>]" per line, # comments.
+[ -r "$CONF" ] || die "no $CONF"
+LIST="$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$CONF" | grep -v '^[[:space:]]*$' || true)"
+[ -n "$LIST" ] || die "folders.conf lists no folders"
+echo "$LIST" | while read -r l c extra; do
+  [ -z "${extra:-}" ] || die "folders.conf: too many fields in '$l $c $extra'"
+  check_name "$l"; check_name "${c:-$l}"
+done
+
+MODE=local
+if [ "$USE" = cloud ] && snapctl is-connected cloud-storage; then
+  MODE=cloud
+  i=0
+  until all360_mounted "$MNT"; do
+    i=$((i + 2))
+    [ "$i" -gt "$WAIT" ] && die "cloud storage is connected but $MNT is not mounted after ${WAIT}s; retrying (snap logs $SNAP_INSTANCE_NAME.cloud-mount)"
+    sleep 2
+  done
+fi
+
+# Two services of one snap may both use all360-run: one at a time.
+exec 9>"$SNAP_COMMON/.all360-run.lock"
+if command -v flock >/dev/null 2>&1; then flock -w 120 9 || die "another service holds the folder lock"; fi
+
+echo "$LIST" | while read -r l c; do
+  if [ "$MODE" = cloud ]; then to_cloud "$l" "${c:-$l}"; else to_local "$l"; fi
+done
+
+exec 9>&-
+export ALL360_MODE="$MODE"            # cloud | local, for the app's launcher
+export ALL360_MOUNT="$MNT"
+
+cmd="$1"; shift
+case "$cmd" in /*) ;; *) cmd="$SNAP/$cmd" ;; esac
+exec "$cmd" "$@"
