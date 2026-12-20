@@ -20,6 +20,14 @@ Known gaps:
   and tried `rm -rf` on the live cluster at every restart. postgresql-wrapper checks as _daemon_ and
   refuses to wipe a dir with base/ or global/.
 
+- 2026-12-20: all-360storage cloud storage added (connector kit 4.2, as in all-dev-papra):
+  media/upload, media/library, media/profile, media/backups to the cloud; database, thumbs and
+  encoded-video stay local. Not built yet. To check on the first build/test:
+  - Immich's start-up integrity check reads the `.immich` marker in each media folder: confirm it
+    passes after the first connection (markers are copied with the files) and after a disconnect.
+  - upload speed of a phone backup through the FUSE mount (cache-mode full, cache-size 5G).
+  - the nightly database dump job writing to media/backups on the mount.
+
 ## Logs
 
 - _none_ (paste the relevant `snap logs all-dev-immich` / `forge logs all-dev-immich` excerpt here)
