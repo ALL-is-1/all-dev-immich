@@ -12,7 +12,7 @@ APPLIED="$SNAP_COMMON/state/applied-config"
 CONFIG_ENV="$SNAP_COMMON/state/config.env"
 # Every key the wrapper reads via `cfg <key>`. Add the app's own keys here
 # (e.g. "port bind redis-port api-token").
-CONFIG_KEYS="port bind"
+CONFIG_KEYS="port bind all360.storage all360.mount-path all360.cache-mode all360.cache-size"
 
 log() { mkdir -p "$LOG_DIR"; echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE" 2>/dev/null || echo "$1"; }
 fail() { log "ERROR: $1"; echo "$1" >&2; exit 1; }
@@ -28,6 +28,8 @@ validate() {
   if [ -n "$bind" ]; then
     case "$bind" in *[!0-9a-fA-F.:]*) fail "bind must be an IP address: '$bind'" ;; esac
   fi
+  # all-360storage connector settings (kit 4.2)
+  "$SNAP/bin/all360-configure" || fail "invalid all360.* setting (see the message above)"
 }
 
 # snapd commits `snap set` values only AFTER this hook exits, but a `snapctl restart`
@@ -54,10 +56,16 @@ apply() {
     return 0                                  # nothing this snap reads has changed
   fi
   mkdir -p "$(dirname "$APPLIED")"
+  cp -f "$APPLIED" "$APPLIED.prev" 2>/dev/null || : > "$APPLIED.prev"
   (umask 077; echo "$now" > "$APPLIED")     # may hold secrets (tokens, passwords)
   # At install, configure runs before services start — nothing to restart yet.
   if snapctl services "$SNAP_INSTANCE_NAME.daemon" 2>/dev/null | grep -q ' active'; then
-    log "INFO: config changed — restarting daemon"
+    if [ "$(grep '^all360\.' "$APPLIED.prev" 2>/dev/null)" != "$(echo "$now" | grep '^all360\.')" ]; then
+      log "INFO: all360 settings changed — restarting cloud-mount and daemon"
+      snapctl restart "$SNAP_INSTANCE_NAME.cloud-mount" || true
+    else
+      log "INFO: config changed — restarting daemon"
+    fi
     snapctl restart "$SNAP_INSTANCE_NAME.daemon"
   fi
 }
