@@ -1,5 +1,10 @@
 #!/bin/bash
 # Service wrapper for all-dev-immich's `daemon` app: the Immich server (API + web UI).
+# snapcraft.yaml runs it behind the all-360storage connector kit 4.2:
+#   command: bin/all360-run bin/immich-wrapper
+# all360-run has already made media/upload, media/library, media/profile and
+# media/backups either ordinary folders or links into the all-360storage area
+# (all360/folders.conf); ALL360_MODE says which. The database stays local.
 # Waits for the bundled PostgreSQL, makes sure the `immich` database and its extensions
 # exist, then execs node IN THE FOREGROUND.
 set -euo pipefail
@@ -27,6 +32,11 @@ MLPORT=26899
 # --- Paths (R5: everything writable under $SNAP_COMMON) --------------------------------
 export HOME="$SNAP_COMMON/home"
 mkdir -p "$HOME" "$SNAP_COMMON/state" "$SNAP_COMMON/media"
+if [ "${ALL360_MODE:-local}" = cloud ]; then
+  echo "immich-wrapper: originals, profile pictures and backups are in the all-360storage area; thumbnails and the database stay on the device" >&2
+else
+  echo "immich-wrapper: the photo library is on the device ($SNAP_COMMON/media)" >&2
+fi
 export LD_LIBRARY_PATH="$SNAP/usr/lib/x86_64-linux-gnu:$SNAP/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # jellyfin-ffmpeg (ffmpeg/ffprobe), postgres client tools, node, perl (exiftool)
 export PATH="$SNAP/usr/lib/jellyfin-ffmpeg:$SNAP/usr/lib/postgresql/16/bin:$SNAP/usr/bin:$PATH"
