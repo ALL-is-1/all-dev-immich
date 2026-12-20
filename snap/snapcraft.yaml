@@ -1,18 +1,25 @@
 # snapcraft.yaml — all-dev-immich  (stack: npm, repacked from scratch 2026-11-27)
 #
 #   snap/hooks/install      first install: dirs + config defaults
-#   snap/hooks/configure    every `snap set`: validate, restart the daemon only if something changed
-#   src/scripts/            service wrappers -> $SNAP/bin; build-*.sh are build-time only (R4)
+#   snap/hooks/configure    every `snap set`: validate (incl. all360.*), restart only what changed
+#   snap/hooks/connect-plug-cloud-storage, disconnect-plug-cloud-storage
+#                           cloud storage connected/disconnected: restart the snap
+#   src/scripts/            service wrappers -> $SNAP/bin; build-*.sh are build-time only (R4);
+#                           all-360storage connector kit 4.2 (all360-*, copied unchanged)
+#   src/configs/folders.conf  the kit's list of cloud folders -> $SNAP/all360/folders.conf
 #
 # Services (all share the host network namespace, so every internal port is 5-digit):
 #   daemon      Immich server (NestJS) + web UI          0.0.0.0:16753   (snap get port/bind)
 #   postgresql  PostgreSQL 16 + VectorChord + pgvector   127.0.0.1:12218
 #   redis       Redis (BullMQ job queue)                  127.0.0.1:21964
 #   ml          Immich machine learning (CPU, gunicorn)   127.0.0.1:26899
+#   cloud-mount all-360storage area mounted at $SNAP_COMMON/cloud (idles when not connected)
 #
 # Data (unchanged from the hand-built rev 11, so a refresh keeps the library):
 #   $SNAP_COMMON/postgresql/database   PGDATA, owned by _daemon_ (postgres refuses root)
 #   $SNAP_COMMON/media                 IMMICH_MEDIA_LOCATION (uploads, thumbs, encoded video)
+#   With all-360storage connected, media/{upload,library,profile,backups} are links into
+#   the storage area (folders.conf); the database, thumbs and encoded video stay local.
 #
 # Control Tower files (POST.json, app.json) live in snap-reference/all-dev-immich/.
 
@@ -30,6 +37,18 @@ description: |
   FFmpeg, so there is nothing else to install. Open the web UI on port 16753
   and create the first (admin) account.
 
+  Cloud storage through all-360storage: connect a storage area and Immich
+  keeps the original photos and videos, profile pictures and database backups
+  in the cloud, encrypted by all-360storage, instead of on the device. The
+  database, thumbnails and transcoded videos always stay on the device.
+    sudo snap connect all-dev-immich:fuse-support
+    sudo snap connect all-dev-immich:cloud-storage all-360storage:share-NN
+
+  Config (snap set all-dev-immich key=value):
+    port            web UI port (default 16753)
+    bind            listen address (default 0.0.0.0)
+    all360.storage  cloud (default) or local
+
 grade: stable
 confinement: strict
 
@@ -44,6 +63,17 @@ package-repositories:
     url: https://apt.postgresql.org/pub/repos/apt
     suites: [noble-pgdg]
     components: [main]
+
+# ---- all-360storage connection ---------------------------------------------
+# One storage area of all-360storage appears here as a WebDAV socket; the
+# cloud-mount daemon mounts it at $SNAP_COMMON/cloud. The last folder of
+# `target` must be this snap's name (all-360storage checks it against its app
+# list). No default-provider: snapcraft would fetch all-360storage at build time.
+plugs:
+  cloud-storage:
+    interface: content
+    content: all-360storage-webdav-v1
+    target: $SNAP_COMMON/all360/all-dev-immich
 
 system-usernames:
   _daemon_: shared
@@ -74,12 +104,25 @@ layout:
     bind: $SNAP/usr/share/perl/5.38.2
 
 apps:
+  # Mounts the connected storage area (all360.mount-path). Idles when not connected.
+  cloud-mount:
+    command: bin/all360-connect
+    daemon: simple
+    install-mode: enable
+    restart-condition: always
+    restart-delay: 10s
+    stop-timeout: 30s
+    plugs:
+      - cloud-storage
+      - fuse-support
+
   daemon:
-    command: bin/immich-wrapper
+    command: bin/all360-run bin/immich-wrapper   # kit 4.2: originals + backups to the cloud when connected
     daemon: simple                 # the wrapper execs node in the FOREGROUND
     restart-condition: always
     restart-delay: 5s
-    after: [postgresql, redis, ml]
+    stop-timeout: 60s
+    after: [cloud-mount, postgresql, redis, ml]   # also stops before the mount, so open files are flushed
     plugs:
       - network
       - network-bind
@@ -198,6 +241,24 @@ parts:
       - JELLYFIN_FFMPEG_VERSION: "7.1.3-6"
     override-build: $CRAFT_PROJECT_DIR/src/scripts/build-immich-data.sh
 
+  all360-rclone:
+    plugin: go
+    source: https://github.com/rclone/rclone.git
+    source-tag: v1.73.5
+    source-depth: 1
+    build-snaps: [go/latest/stable]
+    build-environment:
+      - CGO_ENABLED: '0'
+      - GOFLAGS: -trimpath -mod=readonly
+    override-build: |
+      "$CRAFT_PROJECT_DIR/src/scripts/build-rclone.sh"
+    stage-packages:
+      - fuse3
+    prime:
+      - bin/rclone
+      - bin/fusermount3      # the fuse3 deb staged for base core24 puts it in /bin
+      - usr/lib/*/libfuse3*
+
   # --- src/ -> $SNAP. Each copies one src/ folder; .gitkeep never ships.
   cli:
     plugin: dump
@@ -218,9 +279,12 @@ parts:
       - -bin/build-*
 
   configs:
+    # Only folders.conf for now: the connector kit's list of cloud folders, read
+    # at $SNAP/all360/folders.conf. (A future <name>.default needs its own
+    # organize line to etc/all-dev-immich/ and a stage entry.)
     plugin: dump
     source: src/configs
     organize:
-      '*': etc/all-dev-immich/
+      folders.conf: all360/folders.conf
     stage:
-      - -etc/all-dev-immich/.gitkeep
+      - all360/folders.conf
