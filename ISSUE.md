@@ -7,15 +7,20 @@ block from `forge lessons` on every pack, `forge lessons fix`, and failed build.
 
 ## Description
 
-Repacked from scratch on 2026-11-27 (upstream v3.4.2; replaces the hand-built snap_build/all-dev-immich, v2.7.5 rev 11).
+Repacked from scratch on 2026-11-27 (replaces the hand-built rev 11). Built from upstream v2.7.5 since 1.0.6
+(2026-12-24); 1.0.2 to 1.0.4 were built from v3.4.2.
 
 Known gaps:
 - **HEIC (HEVC) stills**: sharp uses its prebuilt libvips, which has no HEVC decoder (same as rev 11).
   Upstream builds sharp against its own newer libvips; Ubuntu 24.04's 8.15 is too old for sharp 0.35.
 - **FUTO backups** (restic + restic-proxy) are not bundled; the database-backup job (pg_dump) works.
 - **CPU-only ML**: no CUDA/OpenVINO/ROCm extras.
-- **Upgrade from rev 11**: same PGDATA (PG 16) and media paths; VectorChord goes 0.3.0 -> 0.4.3 and the
-  server runs its v2 -> v3 migrations on first start. Take `sudo snap save all-dev-immich` first.
+- **No downgrade from 3.4.2**: a database written by 1.0.2-1.0.4 (beta up to rev 13) is not usable by the 2.7.5
+  build. Those devices need a fresh start or a backup made on 2.7.5 or earlier.
+- **Upgrade from rev 11** (not tested): same PG 16 and media paths; VectorChord goes 0.3.0 -> 0.4.3. Take
+  `sudo snap save all-dev-immich` first.
+- **Fixed in 1.0.6**: on a fresh install PostgreSQL never started (the data dir was created as root inside a
+  _daemon_ directory). Affected 1.0.2-1.0.5.
 - rev 11's postgresql.sh checked PGDATA as root (no dac_override under confinement), saw no PG_VERSION
   and tried `rm -rf` on the live cluster at every restart. postgresql-wrapper checks as _daemon_ and
   refuses to wipe a dir with base/ or global/.
