@@ -4,15 +4,15 @@
 # R4: called from snapcraft.yaml (`override-build: $CRAFT_PROJECT_DIR/src/scripts/build-immich.sh`).
 # Build-time only: the `wrappers` part excludes build-*.sh, so this never ships.
 #
-# Mirrors upstream server/Dockerfile (v3): sdk -> plugin-sdk -> server (pnpm deploy --prod),
-# web (static, served by the server), plugin-core (extism-js -> WASM).
+# Mirrors upstream server/Dockerfile (v2.7): server (pnpm deploy --prod), sdk -> web
+# (static, served by the server), plugins (extism-js -> WASM).
 # R8: ships only the pruned production server, the built web assets and the plugin dist.
 #
 # Layout in the snap:
 #   $SNAP/usr/bin/node                               Node runtime
 #   $SNAP/usr/lib/immich/server/                     pnpm-deployed production server (dist/main.js)
 #   $SNAP/usr/lib/immich/build/www/                  web UI (IMMICH_BUILD_DATA/www)
-#   $SNAP/usr/lib/immich/build/plugins/immich-plugin-core/{dist,manifest.json}
+#   $SNAP/usr/lib/immich/build/corePlugin/{dist,manifest.json}
 set -euo pipefail
 
 NODE_VERSION="${NODE_VERSION:?}"
@@ -74,12 +74,7 @@ command -v wasm-opt >/dev/null || { echo "binaryen: wasm-opt missing" >&2; exit 
 
 cd "$SRC"
 
-# --- 4. SDKs, then the server ---------------------------------------------------------
-log "sdk + plugin-sdk"
-pnpm --filter @immich/sdk --filter @immich/plugin-sdk install --frozen-lockfile
-pnpm --filter @immich/sdk build
-pnpm --filter @immich/plugin-sdk build
-
+# --- 4. Server -----------------------------------------------------------------------
 log "server"
 pnpm --filter immich install --frozen-lockfile
 pnpm --filter immich build
@@ -118,20 +113,21 @@ rm -rf "$LIB/server/test" "$LIB/server/Dockerfile" "$LIB/server/.nvmrc" \
 
 # --- 5. Web UI --------------------------------------------------------------------------
 log "web"
-pnpm --filter immich-web install --frozen-lockfile
+pnpm --filter @immich/sdk --filter immich-web install --frozen-lockfile
+pnpm --filter @immich/sdk build
 pnpm --filter immich-web build
 mkdir -p "$LIB/build"
 rm -rf "$LIB/build/www"
 cp -a "$SRC/web/build" "$LIB/build/www"
 
 # --- 6. Core plugin (WASM) -----------------------------------------------------------
-log "plugin-core"
-pnpm --filter @immich/sdk --filter @immich/plugin-sdk --filter @immich/plugin-core install --frozen-lockfile
-pnpm --filter @immich/plugin-core build
-PLUG="$LIB/build/plugins/immich-plugin-core"
+log "plugins"
+pnpm --filter plugins install --frozen-lockfile
+pnpm --filter plugins build
+PLUG="$LIB/build/corePlugin"
 mkdir -p "$PLUG"
-cp -a "$SRC/packages/plugin-core/dist" "$PLUG/dist"
-install -m644 "$SRC/packages/plugin-core/manifest.json" "$PLUG/manifest.json"
+cp -a "$SRC/plugins/dist" "$PLUG/dist"
+install -m644 "$SRC/plugins/manifest.json" "$PLUG/manifest.json"
 test -f "$PLUG/dist/plugin.wasm" || { echo "plugin.wasm missing" >&2; exit 1; }
 
 # --- 7. Node runtime into the snap (bin + lib only) -------------------------------------
