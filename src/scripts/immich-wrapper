@@ -50,7 +50,7 @@ export DB_HOSTNAME=127.0.0.1 DB_PORT="$PGPORT" DB_USERNAME=postgres DB_PASSWORD=
 export DB_VECTOR_EXTENSION=vectorchord
 export REDIS_HOSTNAME=127.0.0.1 REDIS_PORT="$REDISPORT"
 export NODE_ENV=production IMMICH_ENV=production
-export IMMICH_SOURCE_REF="v3.4.2" IMMICH_REPOSITORY=immich-app/immich
+export IMMICH_SOURCE_REF="v2.7.5" IMMICH_REPOSITORY=immich-app/immich
 export IMMICH_REPOSITORY_URL=https://github.com/immich-app/immich
 CPUS="$(nproc 2>/dev/null || echo 4)"
 [ "$CPUS" -gt 4 ] && export UV_THREADPOOL_SIZE="$CPUS"
