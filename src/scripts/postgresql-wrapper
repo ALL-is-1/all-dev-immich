@@ -28,9 +28,8 @@ if ! as_daemon test -s "$PGDATA/PG_VERSION"; then
   log "initialising a new cluster in $PGDATA"
   # Only an empty or half-created dir gets here (a failed initdb leaves no PG_VERSION).
   as_daemon rm -rf "$PGDATA" 2>/dev/null || rm -rf "$PGDATA"
-  mkdir -p "$PGDATA"
-  chown _daemon_:_daemon_ "$PGDATA"
-  chmod 700 "$PGDATA"
+  # Create it as _daemon_: the parent is _daemon_'s and confined root cannot write there.
+  as_daemon mkdir -m 700 "$PGDATA"
   as_daemon "$PGBIN/initdb" --pgdata="$PGDATA" --username=postgres \
     --auth=trust --encoding=UTF8 --locale=C.UTF-8
 fi
