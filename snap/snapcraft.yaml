@@ -25,7 +25,7 @@
 
 name: all-dev-immich
 base: core24
-version: '1.0.4'
+version: '1.0.6'
 summary: High performance self-hosted photo and video management solution
 description: |
   Immich is a self-hosted photo and video library: automatic backup from
@@ -165,7 +165,7 @@ parts:
   immich:
     plugin: nil
     source: https://github.com/immich-app/immich.git
-    source-tag: 'v3.4.2'
+    source-tag: 'v2.7.5'
     source-depth: 1
     build-packages:
       - curl
@@ -175,9 +175,9 @@ parts:
       - build-essential
       - git
     build-environment:
-      - NODE_VERSION: "24.22.1"
-      - PNPM_VERSION: "12.15.0"
-      - EXTISM_JS_VERSION: "v1.7.0"
+      - NODE_VERSION: "24.14.1"
+      - PNPM_VERSION: "10.32.1"
+      - EXTISM_JS_VERSION: "v1.6.0"
       - BINARYEN_VERSION: "version_124"
     override-build: $CRAFT_PROJECT_DIR/src/scripts/build-immich.sh
     stage-packages:
@@ -190,7 +190,7 @@ parts:
   ml:
     plugin: uv
     source: https://github.com/immich-app/immich.git
-    source-tag: 'v3.4.2'
+    source-tag: 'v2.7.5'
     source-depth: 1
     source-subdir: machine-learning
     uv-extras:
